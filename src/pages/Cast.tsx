@@ -19,6 +19,7 @@ import { SheetPoster } from '@/components/sheet/SheetPoster';
 import {
   Sheet, SheetAbility, SheetAttribute, SheetResource, SheetSkill, SheetStyle,
   createSheet, deleteSheet, listSheets, updateSheet, uid, shareUrl, listSheetTemplates, saveSheetTemplate, deleteSheetTemplate, SheetTemplate,
+  getNextSheetSystem, saveNextSheetSystem,
   SheetKind, STYLE_COLORS,
 } from '@/lib/sheets';
 import { SHEET_SYSTEMS, getSystem, systemTemplate } from '@/lib/sheetSystems';
@@ -67,7 +68,7 @@ const Cast = () => {
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const [proUnlocked, setProUnlocked] = useState(isProUnlocked);
-  const [newSystem, setNewSystem] = useState(FREE_SHEET_SYSTEM);
+  const [newSystem, setNewSystem] = useState(() => getNextSheetSystem(isProUnlocked()));
   const [sheets, setSheets] = useState<Sheet[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -76,6 +77,12 @@ const Cast = () => {
   const [templates, setTemplates] = useState<SheetTemplate[]>(() => listSheetTemplates());
   const stageRef = useRef<HTMLDivElement>(null);
   const saveTimer = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const refreshGenerationRef = useRef(0);
+  const removedSheetIdsRef = useRef(new Set<string>());
+  const creationInFlightRef = useRef(false);
+  const lastCreationAtRef = useRef(0);
+  const createCooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [creating, setCreating] = useState(false);
 
   // Ao voltar para Elenco, mostre sempre a lista; não mantenha um editor aberto.
   useEffect(() => {
@@ -88,9 +95,15 @@ const Cast = () => {
     return () => window.removeEventListener('arcanum-pro-change', refreshPro);
   }, []);
 
+  useEffect(() => () => {
+    if (createCooldownTimerRef.current) clearTimeout(createCooldownTimerRef.current);
+  }, []);
+
   useEffect(() => {
+    const generation = ++refreshGenerationRef.current;
     listSheets()
       .then(rows => {
+        if (generation !== refreshGenerationRef.current) return;
         let recovered = 0;
         const next = rows.map(row => {
           const draft = readDraft<Sheet>('sheet', row.id, row.updated_at);
@@ -99,7 +112,7 @@ const Cast = () => {
           return { ...row, ...draft.value, id: row.id, share_id: row.share_id, created_at: row.created_at, updated_at: row.updated_at };
         });
         if (recovered) toast.info(`${recovered} rascunho(s) local(is) recuperado(s).`);
-        setSheets(next);
+        setSheets(next.filter(row => !removedSheetIdsRef.current.has(row.id)));
       })
       .catch(() => toast.error('Não consegui carregar as fichas.'))
       .finally(() => setLoading(false));
@@ -112,13 +125,17 @@ const Cast = () => {
     const sync = () => {
       if (document.hidden || syncing.current) return;
       syncing.current = true;
-      listSheets().then(fresh => setSheets(prev => {
-        const now = Date.now();
-        return fresh.map(f => {
-          const local = prev.find(p => p.id === f.id);
-          return local && (pending.current[f.id] ?? 0) > now ? local : f;
+      const generation = ++refreshGenerationRef.current;
+      listSheets().then(fresh => {
+        if (generation !== refreshGenerationRef.current) return;
+        setSheets(prev => {
+          const now = Date.now();
+          return fresh.filter(f => !removedSheetIdsRef.current.has(f.id)).map(f => {
+            const local = prev.find(p => p.id === f.id);
+            return local && (pending.current[f.id] ?? 0) > now ? local : f;
+          });
         });
-      })).catch(() => {}).finally(() => { syncing.current = false; });
+      }).catch(() => {}).finally(() => { syncing.current = false; });
     };
     const t = setInterval(sync, 15000);
     return () => clearInterval(t);
@@ -148,10 +165,27 @@ const Cast = () => {
     }, 500);
   };
 
+  const beginCreation = () => {
+    if (creationInFlightRef.current || Date.now() - lastCreationAtRef.current < 750) return false;
+    creationInFlightRef.current = true;
+    setCreating(true);
+    return true;
+  };
+  const finishCreation = () => {
+    lastCreationAtRef.current = Date.now();
+    if (createCooldownTimerRef.current) clearTimeout(createCooldownTimerRef.current);
+    createCooldownTimerRef.current = setTimeout(() => {
+      creationInFlightRef.current = false;
+      createCooldownTimerRef.current = null;
+      setCreating(false);
+    }, 750);
+  };
+
   const add = async (kind: SheetKind) => {
+    if (!beginCreation()) return;
     try {
       const system = proUnlocked ? newSystem : FREE_SHEET_SYSTEM;
-      localStorage.setItem('arcanum-sheet-system', system);
+      saveNextSheetSystem(system);
       const s = await createSheet(kind, system);
       setSheets(prev => [...prev, s]);
       setSelectedId(s.id);
@@ -159,10 +193,11 @@ const Cast = () => {
       toast.success(kind === 'monster' ? 'Criatura criada!' : 'Personagem criado!');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Não consegui criar a ficha.');
-    }
+    } finally { finishCreation(); }
   };
 
   const addFromTemplate = async (template: SheetTemplate) => {
+    if (!beginCreation()) return;
     try {
       const kind = kindFromTemplate(template);
       const system = template.system ?? FREE_SHEET_SYSTEM;
@@ -178,13 +213,23 @@ const Cast = () => {
       setSelectedId(created.id);
       toast.success(`Ficha criada a partir de “${template.name}”.`);
     } catch (error) { toast.error(error instanceof Error ? error.message : 'Não consegui usar o modelo.'); }
+    finally { finishCreation(); }
   };
 
   const remove = async (id: string) => {
-    await deleteSheet(id).catch(() => toast.error('Não consegui apagar.'));
-    setSheets(prev => prev.filter(s => s.id !== id));
-    window.dispatchEvent(new CustomEvent('arcanum:sheets-updated'));
-    if (selectedId === id) setSelectedId(null);
+    removedSheetIdsRef.current.add(id);
+    ++refreshGenerationRef.current;
+    try {
+      await deleteSheet(id);
+      setSheets(prev => prev.filter(s => s.id !== id));
+      window.dispatchEvent(new CustomEvent('arcanum:sheets-updated'));
+      if (selectedId === id) setSelectedId(null);
+    } catch {
+      removedSheetIdsRef.current.delete(id);
+      toast.error('Não consegui apagar.');
+      const fresh = await listSheets();
+      setSheets(fresh);
+    }
   };
 
   const toggleFull = async () => {
@@ -227,12 +272,12 @@ const Cast = () => {
       <div className="grid w-full gap-3 sm:w-auto sm:grid-cols-[minmax(220px,1fr)_auto] sm:items-end">
         <div className="space-y-1.5">
           <Label htmlFor={`new-sheet-system-${kind}`}>Sistema da próxima ficha</Label>
-          <select id={`new-sheet-system-${kind}`} value={newSystem} onChange={event => setNewSystem(event.target.value)} aria-label="Sistema da próxima ficha"
+          <select id={`new-sheet-system-${kind}`} value={newSystem} onChange={event => { setNewSystem(event.target.value); saveNextSheetSystem(event.target.value); }} aria-label="Sistema da próxima ficha"
             className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm sm:min-w-[220px]">
             {SHEET_SYSTEMS.map(sys => <option key={sys.id} value={sys.id} disabled={!proUnlocked && sys.id !== FREE_SHEET_SYSTEM}>{sys.id === FREE_SHEET_SYSTEM ? `${sys.name} · grátis` : `${sys.name} · Pro`}</option>)}
           </select>
         </div>
-        <Button type="button" onClick={() => add(kind)} className="h-10 w-full gap-2 sm:w-auto">
+        <Button type="button" onClick={() => add(kind)} disabled={creating} className="h-10 w-full gap-2 sm:w-auto">
           <Plus className="w-4 h-4" />
           {kind === 'monster' ? 'Criar nova criatura' : kind === 'story' ? 'Criar personagem da história' : 'Criar novo jogador'}
         </Button>
@@ -241,7 +286,7 @@ const Cast = () => {
         <div className="flex flex-wrap items-center gap-2">
           <BookOpen className="h-4 w-4 text-primary" />
           <div className="mr-auto"><p className="text-sm font-semibold">Modelos reutilizáveis</p><p className="text-xs text-muted-foreground">Salve uma ficha original e use a mesma estrutura quantas vezes quiser.</p></div>
-          {templates.map(template => <div key={template.id} className="flex items-center gap-1 rounded-md border border-border bg-background/60 px-2 py-1"><span className="max-w-32 truncate text-xs">{template.name}</span><Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => addFromTemplate(template)} disabled={!proUnlocked && template.system !== FREE_SHEET_SYSTEM}>{template.system === FREE_SHEET_SYSTEM ? 'Usar' : proUnlocked ? 'Usar' : 'Pro'}</Button><Button size="sm" variant="ghost" className="h-6 w-6 p-0 text-destructive" onClick={() => { deleteSheetTemplate(template.id); setTemplates(listSheetTemplates()); }}>×</Button></div>)}
+          {templates.map(template => <div key={template.id} className="flex items-center gap-1 rounded-md border border-border bg-background/60 px-2 py-1"><span className="max-w-32 truncate text-xs">{template.name}</span><Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => addFromTemplate(template)} disabled={creating || (!proUnlocked && template.system !== FREE_SHEET_SYSTEM)}>{template.system === FREE_SHEET_SYSTEM ? 'Usar' : proUnlocked ? 'Usar' : 'Pro'}</Button><Button size="sm" variant="ghost" className="h-6 w-6 p-0 text-destructive" onClick={() => { deleteSheetTemplate(template.id); setTemplates(listSheetTemplates()); }}>×</Button></div>)}
           <span className="text-xs text-muted-foreground">Abra uma ficha para salvar um novo modelo.</span>
         </div>
       </div>

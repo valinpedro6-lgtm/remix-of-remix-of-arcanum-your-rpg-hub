@@ -1,4 +1,4 @@
-import { systemTemplate } from './sheetSystems';
+import { SHEET_SYSTEMS, systemTemplate } from './sheetSystems';
 import { listRows, createRow, updateRow, deleteRow } from '@/lib/userData';
 import { invokeResilient } from '@/lib/network';
 
@@ -120,6 +120,21 @@ export interface SheetTemplate {
 
 const TEMPLATE_KEY = 'arcanum-sheet-templates-v1';
 const LOCAL_SHEETS_KEY = 'arcanum-local-sheets-v1';
+const NEXT_SHEET_SYSTEM_KEY = 'arcanum-sheet-system';
+
+export const getNextSheetSystem = (proUnlocked: boolean): string => {
+  try {
+    const saved = localStorage.getItem(NEXT_SHEET_SYSTEM_KEY);
+    const isKnownSystem = SHEET_SYSTEMS.some(system => system.id === saved);
+    if (saved && isKnownSystem && (proUnlocked || saved === 'custom')) return saved;
+  } catch { /* armazenamento indisponível: use o sistema grátis */ }
+  return 'custom';
+};
+
+export const saveNextSheetSystem = (system: string) => {
+  if (!SHEET_SYSTEMS.some(item => item.id === system)) return;
+  try { localStorage.setItem(NEXT_SHEET_SYSTEM_KEY, system); } catch { /* preferência não essencial */ }
+};
 
 const readLocalSheets = (): Sheet[] => {
   try {
@@ -303,17 +318,19 @@ export async function updateSheet(id: string, patch: Partial<Sheet>): Promise<vo
 }
 
 export async function deleteSheet(id: string): Promise<void> {
-  try {
-    await deleteRow('sheets', id);
-  } catch (remoteError) {
-    try {
-      const local = readLocalSheets();
-      if (!local.some(sheet => sheet.id === id)) throw remoteError;
-      writeLocalSheets(local.filter(sheet => sheet.id !== id));
-    } catch {
-      throw remoteError;
-    }
+  const local = readLocalSheets();
+
+  // Fichas locais não existem no backend: apagá-las lá retornaria sucesso sem
+  // remover o cache, e o próximo listSheets() as recolocaria na lista.
+  if (id.startsWith('local-')) {
+    writeLocalSheets(local.filter(sheet => sheet.id !== id));
+    return;
   }
+
+  // Para fichas remotas, só confirmar a exclusão depois da resposta do servidor.
+  // Em caso de falha, manter o cache para que o usuário possa tentar novamente.
+  await deleteRow('sheets', id);
+  writeLocalSheets(local.filter(sheet => sheet.id !== id));
 }
 
 export const shareUrl = (shareId: string) =>
