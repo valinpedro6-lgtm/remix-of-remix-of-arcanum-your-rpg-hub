@@ -8,9 +8,13 @@ if (!globalThis.crypto) globalThis.crypto = webcrypto;
 
 class FakeClient {
   calls = [];
+  deleteRowCount = 0;
 
   async query(sql, params = []) {
     this.calls.push({ sql: sql.replace(/\s+/g, ' ').trim(), params });
+    if (sql.startsWith('DELETE FROM public.sheets')) {
+      return { rows: this.deleteRowCount ? [{ id: 'sheet-1' }] : [], rowCount: this.deleteRowCount };
+    }
     if (sql.includes('SELECT tokens FROM public.tabletops')) {
       return { rows: [{ tokens: [{ id: 'token-1', name: 'Hero', x: 10, y: 20 }] }] };
     }
@@ -120,4 +124,31 @@ test('atualização normal de tabletop serializa todos os campos jsonb', async (
     assert.deepEqual(JSON.parse(params[field]), expected);
   }
   assert.equal(params.last_roll, null);
+});
+
+test('exclusão de ficha falha claramente quando o filtro não remove nenhuma linha', async () => {
+  const client = new FakeClient();
+  const response = await handleUserData(client, {
+    action: 'delete', table: 'sheets', id: 'sheet-1',
+    token: 'owner-token-for-regression-test-123456',
+  });
+
+  assert.equal(response.status, 404);
+  assert.deepEqual(await response.json(), {
+    error: 'Ficha não encontrada ou sem autorização neste dispositivo.',
+  });
+  const deletion = client.calls.find((call) => call.sql.startsWith('DELETE FROM public.sheets'));
+  assert.match(deletion.sql, /RETURNING id$/);
+});
+
+test('exclusão de ficha confirma sucesso apenas quando o banco retorna a linha removida', async () => {
+  const client = new FakeClient();
+  client.deleteRowCount = 1;
+  const response = await handleUserData(client, {
+    action: 'delete', table: 'sheets', id: 'sheet-1',
+    token: 'owner-token-for-regression-test-123456',
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true });
 });

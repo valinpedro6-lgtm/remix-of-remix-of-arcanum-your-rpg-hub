@@ -1,13 +1,19 @@
 # API Arcanum para Neon
 
-Esta pasta contém uma API Cloudflare Worker que preserva os contratos atuais das funções `access-gate`, `user-data` e `shared-tabletop`, usando PostgreSQL/Neon por meio de um binding Hyperdrive. A aplicação continua apontando para o Supabase até que `VITE_API_BASE_URL` seja configurada explicitamente no ambiente publicado.
+Esta pasta contém uma API Cloudflare Worker que preserva os contratos atuais das funções `access-gate`, `user-data` e `shared-tabletop`, usando PostgreSQL/Neon por meio de um binding Hyperdrive. `src/lib/network.ts` usa `https://arcanum-neon-api.arcanumrpg.workers.dev` como endpoint padrão; `VITE_API_BASE_URL` pode substituí-lo no build.
 
 ## Estado desta preparação
 
 - O código foi portado para consultas parametrizadas no PostgreSQL.
-- As respostas e caminhos antigos permanecem disponíveis enquanto a nova variável de ambiente não estiver definida.
+- O transporte Supabase legado permanece no código por compatibilidade, mas o endpoint padrão do Worker é usado quando `VITE_API_BASE_URL` não o substitui.
 - Não há connection string, chave HMAC, ID Hyperdrive ou segredo de produção neste repositório.
-- O código não está implantado; não altere o ambiente Vercel nem pare o Supabase antes da importação e de testes completos no projeto Neon vazio.
+- O código desta pasta não está implantado; não aponte Vercel para esta versão nem desative APIs existentes antes de concluir a migração e os testes no projeto Neon.
+
+## Divergência com o Worker ativo
+
+Em 2026-11-29, o bundle público do site foi conferido e usa o endpoint Cloudflare acima. O script ativo `arcanum-neon-api`, porém, ainda é a implementação antiga com binding D1; ele não corresponde ao Worker PostgreSQL/Neon desta pasta. Não implante `worker/` sobre o Worker D1 sem concluir e validar a migração de identidade e dados descrita abaixo.
+
+Na mesma data, o handler D1 ativo recebeu um hotfix de exclusão: executa o `DELETE` mantendo o filtro `id` e `owner`, verifica `success` e `meta.changes`, e retorna erro quando nenhuma linha foi removida. Esse hotfix foi aplicado diretamente ao conteúdo do Worker Cloudflare; ele não é uma implantação do Worker Neon desta pasta.
 
 ## Configuração local
 

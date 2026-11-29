@@ -148,7 +148,11 @@ export async function handleUserData(client: Client, body: Record<string, unknow
   }
 
   if (action === 'delete') {
-    await client.query(`DELETE FROM public.${table} WHERE id = $1 AND owner = $2`, [id, owner]);
+    const result = await client.query<{ id: string }>(
+      `DELETE FROM public.${table} WHERE id = $1 AND owner = $2 RETURNING id`,
+      [id, owner],
+    );
+    if (!result.rowCount) return json({ error: 'Ficha não encontrada ou sem autorização neste dispositivo.' }, 404);
     return json({ ok: true });
   }
 

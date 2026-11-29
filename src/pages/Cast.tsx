@@ -224,9 +224,9 @@ const Cast = () => {
       setSheets(prev => prev.filter(s => s.id !== id));
       window.dispatchEvent(new CustomEvent('arcanum:sheets-updated'));
       if (selectedId === id) setSelectedId(null);
-    } catch {
+    } catch (error) {
       removedSheetIdsRef.current.delete(id);
-      toast.error('Não consegui apagar.');
+      toast.error(error instanceof Error ? `Não consegui apagar: ${error.message}` : 'Não consegui apagar.');
       const fresh = await listSheets();
       setSheets(fresh);
     }
