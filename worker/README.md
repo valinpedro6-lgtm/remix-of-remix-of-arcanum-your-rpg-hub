@@ -15,6 +15,8 @@ Em 2026-11-29, o bundle público do site foi conferido e usa o endpoint Cloudfla
 
 Na mesma data, o handler D1 ativo recebeu um hotfix de exclusão: executa o `DELETE` mantendo o filtro `id` e `owner`, verifica `success` e `meta.changes`, e retorna erro quando nenhuma linha foi removida. Esse hotfix foi aplicado diretamente ao conteúdo do Worker Cloudflare; ele não é uma implantação do Worker Neon desta pasta.
 
+Após a reprodução pública do erro de fichas sem identificador, o Worker D1 ativo foi atualizado separadamente: `create` agora gera `id` e `share_id` com UUID; `list` fornece `legacy-rowid:<rowid>` para linhas antigas com `id` nulo/vazio; e `update`/`delete` aceitam esse ID legado sempre com filtro de `owner`. O upload preservou e verificou os bindings existentes (`DB`, `HYPERDRIVE`, `ALLOWED_ORIGINS` e o segredo `OWNER_HMAC_SECRET`). Esta alteração também foi aplicada diretamente ao Worker ativo e não altera nem implanta o código Neon nesta pasta.
+
 ## Configuração local
 
 1. Instale as dependências dentro de `worker/` com `npm install`.

@@ -141,7 +141,7 @@ const Cast = () => {
     return () => clearInterval(t);
   }, []);
 
-  const selected = sheets.find(s => s.id === selectedId) ?? null;
+  const selected = selectedId === null ? null : (sheets.find(s => s.id === selectedId) ?? null);
   const players = useMemo(() => sheets.filter(s => s.kind === 'player'), [sheets]);
   const story = useMemo(() => sheets.filter(s => s.kind === 'story'), [sheets]);
   const monsters = useMemo(() => sheets.filter(s => s.kind === 'monster'), [sheets]);

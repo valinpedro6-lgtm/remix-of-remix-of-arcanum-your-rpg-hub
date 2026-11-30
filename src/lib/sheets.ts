@@ -318,6 +318,10 @@ export async function updateSheet(id: string, patch: Partial<Sheet>): Promise<vo
 }
 
 export async function deleteSheet(id: string): Promise<void> {
+  if (typeof id !== 'string' || id.length === 0) {
+    throw new Error('A ficha está sem identificador. Atualize o Elenco e tente novamente.');
+  }
+
   const local = readLocalSheets();
 
   // Fichas locais não existem no backend: apagá-las lá retornaria sucesso sem

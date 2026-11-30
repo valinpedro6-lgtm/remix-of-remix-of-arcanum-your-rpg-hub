@@ -36,6 +36,12 @@ describe('persistência do elenco', () => {
     expect(JSON.parse(localStorage.getItem('arcanum-local-sheets-v1') ?? '[]')).toEqual(cached);
   });
 
+  it('recusa uma ficha sem id com mensagem clara sem chamar o backend', async () => {
+    await expect(deleteSheet(null as unknown as string)).rejects.toThrow('A ficha está sem identificador.');
+
+    expect(deleteRow).not.toHaveBeenCalled();
+  });
+
   it('restaura a preferência salva quando o usuário volta ao Elenco', () => {
     saveNextSheetSystem('ordemparanormal');
 
