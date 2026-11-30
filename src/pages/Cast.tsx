@@ -79,14 +79,28 @@ const Cast = () => {
   const saveTimer = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const refreshGenerationRef = useRef(0);
   const removedSheetIdsRef = useRef(new Set<string>());
+  const selectedIdRef = useRef<string | null>(null);
   const creationInFlightRef = useRef(false);
   const lastCreationAtRef = useRef(0);
   const createCooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [creating, setCreating] = useState(false);
 
+  const selectSheet = (id: string | null) => {
+    selectedIdRef.current = id;
+    setSelectedId(id);
+  };
+  const retainSelectedSheet = (rows: Sheet[], previous: Sheet[]) => {
+    const next = rows.filter(row => !removedSheetIdsRef.current.has(row.id));
+    const selected = selectedIdRef.current;
+    if (!selected || next.some(row => row.id === selected)) return next;
+    const activeSheet = previous.find(row => row.id === selected);
+    if (activeSheet) next.push(activeSheet);
+    return next;
+  };
+
   // Ao voltar para Elenco, mostre sempre a lista; não mantenha um editor aberto.
   useEffect(() => {
-    setSelectedId(null);
+    selectSheet(null);
   }, [location.key, location.pathname]);
 
   useEffect(() => {
@@ -112,7 +126,7 @@ const Cast = () => {
           return { ...row, ...draft.value, id: row.id, share_id: row.share_id, created_at: row.created_at, updated_at: row.updated_at };
         });
         if (recovered) toast.info(`${recovered} rascunho(s) local(is) recuperado(s).`);
-        setSheets(next.filter(row => !removedSheetIdsRef.current.has(row.id)));
+        setSheets(prev => retainSelectedSheet(next, prev));
       })
       .catch(() => toast.error('Não consegui carregar as fichas.'))
       .finally(() => setLoading(false));
@@ -130,10 +144,11 @@ const Cast = () => {
         if (generation !== refreshGenerationRef.current) return;
         setSheets(prev => {
           const now = Date.now();
-          return fresh.filter(f => !removedSheetIdsRef.current.has(f.id)).map(f => {
+          const refreshed = fresh.map(f => {
             const local = prev.find(p => p.id === f.id);
             return local && (pending.current[f.id] ?? 0) > now ? local : f;
           });
+          return retainSelectedSheet(refreshed, prev);
         });
       }).catch(() => {}).finally(() => { syncing.current = false; });
     };
@@ -188,7 +203,7 @@ const Cast = () => {
       saveNextSheetSystem(system);
       const s = await createSheet(kind, system);
       setSheets(prev => [...prev, s]);
-      setSelectedId(s.id);
+      selectSheet(s.id);
       window.dispatchEvent(new CustomEvent('arcanum:sheets-updated'));
       toast.success(kind === 'monster' ? 'Criatura criada!' : 'Personagem criado!');
     } catch (error) {
@@ -210,7 +225,7 @@ const Cast = () => {
       const patchData: Partial<Sheet> = { ...source, kind, style: { ...(source.style ?? {}), system }, name: source.name || template.name.replace(/\s+—\s+modelo$/i, ''), in_list: false, last_roll: null };
       await updateSheet(created.id, patchData);
       setSheets(prev => [...prev, { ...created, ...patchData } as Sheet]);
-      setSelectedId(created.id);
+      selectSheet(created.id);
       toast.success(`Ficha criada a partir de “${template.name}”.`);
     } catch (error) { toast.error(error instanceof Error ? error.message : 'Não consegui usar o modelo.'); }
     finally { finishCreation(); }
@@ -223,7 +238,7 @@ const Cast = () => {
       await deleteSheet(id);
       setSheets(prev => prev.filter(s => s.id !== id));
       window.dispatchEvent(new CustomEvent('arcanum:sheets-updated'));
-      if (selectedId === id) setSelectedId(null);
+      if (selectedId === id) selectSheet(null);
     } catch (error) {
       removedSheetIdsRef.current.delete(id);
       toast.error(error instanceof Error ? `Não consegui apagar: ${error.message}` : 'Não consegui apagar.');
@@ -301,7 +316,7 @@ const Cast = () => {
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {items.map(s => (
             <motion.div key={s.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
-              <button className="text-left w-full" onClick={() => setSelectedId(s.id)}>
+              <button className="text-left w-full" onClick={() => selectSheet(s.id)}>
                 <div className="relative rounded-xl overflow-hidden border border-border/50 bg-black h-44 group">
                   {s.image_url ? (
                     <img src={s.image_url} alt={s.name} className="absolute inset-0 w-full h-full object-cover object-top opacity-80 group-hover:scale-105 transition-transform duration-500" />
@@ -366,7 +381,7 @@ const Cast = () => {
     return (
       <div className="space-y-5">
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="ghost" size="sm" className="gap-1" onClick={() => setSelectedId(null)}>
+          <Button variant="ghost" size="sm" className="gap-1" onClick={() => selectSheet(null)}>
             <ArrowLeft className="w-4 h-4" /> Voltar
           </Button>
           <div className="flex-1" />
@@ -810,7 +825,7 @@ const Cast = () => {
                 <div key={s.id} className="space-y-2">
                   <SheetPoster sheet={s} editable onPatch={p => patch(s.id, p)} onRoll={roll => patch(s.id, { last_roll: roll })} />
                   <div className="flex gap-2">
-                    <Button size="sm" variant="outline" onClick={() => setSelectedId(s.id)}>Editar ficha</Button>
+                    <Button size="sm" variant="outline" onClick={() => selectSheet(s.id)}>Editar ficha</Button>
                     <Button size="sm" variant="ghost" className="gap-1" onClick={() => {
                       navigator.clipboard.writeText(shareUrl(s.share_id));
                       toast.success('Link copiado!');
