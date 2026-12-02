@@ -1,4 +1,3 @@
-import { supabase } from '@/integrations/supabase/client';
 import { invokeResilient } from '@/lib/network';
 
 /** Chave secreta deste aparelho: tudo que a pessoa cria fica preso a ela. */
@@ -21,10 +20,9 @@ export const clearOwnerToken = () => localStorage.removeItem(OWNER_KEY);
 
 export async function userData<T = unknown>(payload: Record<string, unknown>): Promise<T> {
   const body = { ...payload, token: ownerToken() };
-  const useNewApi = Boolean(import.meta.env.VITE_API_BASE_URL);
-  const response = payload.action !== 'create' || useNewApi
-    ? await invokeResilient<T>('user-data', body, { attempts: payload.action === 'create' ? 1 : undefined })
-    : await supabase.functions.invoke('user-data', { body });
+  const response = await invokeResilient<T>('user-data', body, {
+    attempts: payload.action === 'create' ? 1 : undefined,
+  });
   const { data, error } = response;
   if (error) throw error;
   if (isErrorResponse(data)) throw new Error(data.error);
